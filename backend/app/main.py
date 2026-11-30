@@ -1,3 +1,7 @@
+
+from .routers import analytics as analytics_router
+from .routers import intake as intake_router
+from .routers import integrations as integrations_router
 import csv
 import io
 from contextlib import asynccontextmanager
@@ -53,6 +57,11 @@ async def lifespan(app: FastAPI):
                   f"{info['updated']} updated, {len(info['errors'])} problems")
     except Exception as exc:  # never block the API from starting
         print(f"[kb] could not load articles: {exc}")
+    try:
+        from integrations import imap_poller
+        imap_poller.start_poller()
+    except Exception as exc:
+        print(f"[email] poller could not start: {exc}")
     yield
 
 
@@ -63,6 +72,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.include_router(analytics_router.router)
+app.include_router(intake_router.router)
+app.include_router(integrations_router.router)
 
 
 # ------------------------------------------------------------------ helpers
@@ -93,7 +105,67 @@ def _bad_request(db: Session, exc: Exception):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+@app.get("/notifications", tags=["notifications"])
+def get_notifications(
+    limit: int = Query(50, ge=1, le=200),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return activity and email notifications for tickets visible to the user."""
+    visible = access.visible_tickets(db, user).all()
 
+    if not visible:
+        return []
+
+    ticket_ids = [ticket.ticket_id for ticket in visible]
+    ticket_codes = {ticket.ticket_id: ticket.ticket_code for ticket in visible}
+
+    activities = (
+        db.query(ActivityLog)
+        .filter(ActivityLog.ticket_id.in_(ticket_ids))
+        .order_by(ActivityLog.timestamp.desc())
+        .limit(limit)
+        .all()
+    )
+
+    emails = (
+        db.query(EmailLog)
+        .filter(EmailLog.ticket_id.in_(ticket_ids))
+        .order_by(EmailLog.sent_at.desc())
+        .limit(limit)
+        .all()
+    )
+
+    notifications = []
+
+    for log in activities:
+        notifications.append({
+            "id": f"activity-{log.log_id}",
+            "type": "activity",
+            "message": log.action,
+            "ticket_id": log.ticket_id,
+            "ticket_code": ticket_codes.get(log.ticket_id),
+            "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+            "status": None,
+        })
+
+    for email in emails:
+        notifications.append({
+            "id": f"email-{email.email_id}",
+            "type": "email",
+            "message": email.subject or f"Email notification ({email.status})",
+            "ticket_id": email.ticket_id,
+            "ticket_code": ticket_codes.get(email.ticket_id),
+            "timestamp": email.sent_at.isoformat() if email.sent_at else None,
+            "status": email.status,
+        })
+
+    notifications.sort(
+        key=lambda item: item["timestamp"] or "",
+        reverse=True,
+    )
+
+    return notifications[:limit]
 
 # ===================================================================
 # Login and users
@@ -596,25 +668,7 @@ from collections import Counter
 from statistics import mean
 
 
-@app.get("/analytics/escalations", tags=["statistics"])
-def escalation_analytics(user: User = Depends(staff_only), db: Session = Depends(get_db)):
-    rows = db.query(Escalation).order_by(Escalation.created_at).all()
-    statuses = Counter((row.status or "Unknown") for row in rows)
-    teams = Counter((row.assigned_team or "Unassigned") for row in rows)
-    daily = Counter(row.created_at.date().isoformat() for row in rows if row.created_at)
-    resolved = [row for row in rows if row.resolved_at and row.created_at]
-    durations = [
-        (row.resolved_at - row.created_at).total_seconds() / 3600
-        for row in resolved
-    ]
-    return {
-        "total": len(rows),
-        "by_status": dict(statuses),
-        "by_team": dict(teams),
-        "daily_trend": [{"date": day, "count": count} for day, count in sorted(daily.items())],
-        "resolved": len(resolved),
-        "average_resolution_hours": round(mean(durations), 2) if durations else None,
-    }
+
 
 
 @app.get("/analytics/agents", tags=["statistics"])
@@ -681,70 +735,10 @@ def agent_analytics(user: User = Depends(staff_only), db: Session = Depends(get_
     }
 
 
-@app.get("/analytics/satisfaction", tags=["statistics"])
-def satisfaction_analytics(user: User = Depends(staff_only), db: Session = Depends(get_db)):
-    rows = db.query(Feedback).order_by(Feedback.created_at).all()
-    rated = [row.rating for row in rows if row.rating is not None]
-    distribution = Counter(str(rating) for rating in rated)
-    daily = {}
-    for row in rows:
-        if row.created_at:
-            day = row.created_at.date().isoformat()
-            daily.setdefault(day, []).append(row)
-
-    happy = sum(1 for rating in rated if rating >= 4)
-    resolved = sum(1 for row in rows if row.is_resolved)
-    return {
-        "total_feedback": len(rows),
-        "rated_feedback": len(rated),
-        "average_rating": round(mean(rated), 2) if rated else None,
-        "satisfaction_pct": round(happy * 100 / len(rated), 1) if rated else None,
-        "resolved_feedback": resolved,
-        "unresolved_feedback": len(rows) - resolved,
-        "rating_distribution": [
-            {"rating": rating, "count": distribution.get(str(rating), 0)}
-            for rating in range(1, 6)
-        ],
-        "daily_trend": [
-            {
-                "date": day,
-                "count": len(items),
-                "average_rating": round(mean([item.rating for item in items if item.rating is not None]), 2)
-                if any(item.rating is not None for item in items) else None,
-            }
-            for day, items in sorted(daily.items())
-        ],
-    }
 
 
-@app.get("/analytics/recurring-issues", tags=["statistics"])
-def recurring_issue_analytics(user: User = Depends(staff_only), db: Session = Depends(get_db)):
-    rows = (
-        db.query(RecurringIssue)
-        .order_by(RecurringIssue.occurrence_count.desc(), RecurringIssue.last_seen.desc())
-        .all()
-    )
-    return {
-        "total": len(rows),
-        "total_occurrences": sum(row.occurrence_count or 0 for row in rows),
-        "by_category": dict(Counter((row.category or "Uncategorized") for row in rows)),
-        "by_status": dict(Counter((row.status or "Unknown") for row in rows)),
-        "issues": [
-            {
-                "id": row.recurring_issue_id,
-                "signature": row.signature,
-                "category": row.category,
-                "assigned_team": row.assigned_team,
-                "occurrence_count": row.occurrence_count or 0,
-                "first_seen": row.first_seen.isoformat() if row.first_seen else None,
-                "last_seen": row.last_seen.isoformat() if row.last_seen else None,
-                "sample_ticket_ids": row.sample_ticket_ids or [],
-                "status": row.status,
-                "updated_at": row.updated_at.isoformat() if row.updated_at else None,
-            }
-            for row in rows
-        ],
-    }
+
+
 
 
 @app.get("/tickets/{ticket_id}/jira", tags=["tickets"])

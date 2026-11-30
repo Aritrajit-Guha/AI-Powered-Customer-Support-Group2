@@ -76,7 +76,7 @@ def run(ticket: dict[str, Any]) -> dict[str, Any]:
     trace = []
 
     workflow_start = time.perf_counter()
-    max_seconds = float(os.environ.get("AGENT_MAX_SECONDS", "4.8"))
+    max_seconds = float(os.environ.get("AGENT_MAX_SECONDS", "100"))
 
     started = time.perf_counter()
     diagnosis = diagnose(ticket)

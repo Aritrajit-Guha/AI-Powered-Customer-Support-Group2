@@ -1,6 +1,6 @@
-﻿import React, { useCallback, useEffect, useState } from "react";
-import { api, apiFetch } from "../api";
-import { useAuth } from "../context/AuthContext";
+import React, { useCallback, useEffect, useState } from "react";
+import { api, apiFetch } from "../../api";
+import { useAuth } from "../../context/AuthContext";
 import { Users, Search, Plus, RefreshCw, Pencil, ShieldCheck, UserCheck, UserX, X } from "lucide-react";
 
 const initial = { name:"", email:"", password:"", role:"employee", team:"", department:"", is_active:true };
@@ -84,7 +84,7 @@ export default function UsersPage() {
     {label}
     {opts.options ? <select style={field} value={form[key]} onChange={e=>setForm({...form,[key]:e.target.value})}>
       {opts.options.map(x=><option key={x.value} value={x.value}>{x.label}</option>)}
-    </select> : <input style={field} type={opts.type||"text"} required={!!opts.required} minLength={opts.minLength} value={form[key]} placeholder={opts.placeholder||""} onChange={e=>setForm({...form,[key]:e.target.value})}/>}
+    </select> : <input style={field} type={opts.type||"text"} readOnly={!!opts.readOnly} required={!!opts.required} minLength={opts.minLength} value={form[key]} placeholder={opts.placeholder||""} onChange={e=>setForm({...form,[key]:e.target.value})}/>}
   </label>;
 
   return <main style={{padding:"28px 30px",background:"#f8f6fc",minHeight:"100%",color:"#261b49"}}>
@@ -149,7 +149,7 @@ export default function UsersPage() {
         </div>
         <div style={{display:"grid",gap:13}}>
           {input("Full name *","name",{required:true})}
-          {input("Email address *","email",{required:true,type:"email"})}
+          {input("Email address *","email",{required:true,type:"email",readOnly:editing!=="new"})}
           {editing==="new" ? input("Password (minimum 8 characters) *","password",{required:true,type:"password",minLength:8}) : input("Reset password (optional, minimum 8 characters)","password",{type:"password",minLength:8,placeholder:"Leave blank to keep current password"})}
           {input("Role","role",{options:[{value:"employee",label:"Employee"},{value:"engineer",label:"Engineer"},{value:"admin",label:"Admin"}]})}
           {input("Team","team",{placeholder:"Required for engineers"})}
@@ -165,6 +165,7 @@ export default function UsersPage() {
     </div>}
   </main>;
 }
+
 
 
 

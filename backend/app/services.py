@@ -86,7 +86,12 @@ def create_and_classify(db: Session, data: TicketIn) -> Ticket:
         add_log(
             db,
             ticket.ticket_id,
-            f"Classified as {ticket.category} / {ticket.severity} / {ticket.priority}"
+            (
+                "Classification failed or returned Unknown: "
+                if classification_needs_review
+                else "Classified as "
+            )
+            + f"{ticket.category} / {ticket.severity} / {ticket.priority}"
             + ("; human review required" if classification_needs_review else ""),
             "AI",
         )

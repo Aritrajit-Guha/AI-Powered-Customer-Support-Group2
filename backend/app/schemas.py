@@ -11,7 +11,7 @@ class TicketIn(BaseModel):
     email: Optional[EmailStr] = None  # employees: taken from the login; staff: who the ticket is for
     department: str = "IT"
     name: Optional[str] = None
-    source: Literal["web", "email", "api"] = "web"
+    source: Literal["web", "email", "api", "webhook"] = "web"
 
     @field_validator("subject", "name", "department", mode="before")
     @classmethod
@@ -29,6 +29,10 @@ class TicketIn(BaseModel):
 
 class TicketOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+    @field_validator("category", "severity", mode="before")
+    @classmethod
+    def normalize_unknown(cls, value):
+        return None if value == "Unknown" else value
 
     ticket_id: int
     ticket_code: Optional[str]
